@@ -1,7 +1,7 @@
 import os
 from datetime import datetime
 
-from dataset import MoGDataset
+from dataset import MoGDataset, RewardTiltedMoGDataset
 from reward import ToyRewardModel
 from sampler import SMCSampler
 from utils import set_seed, visualize_dataset_2d
@@ -24,9 +24,15 @@ def main():
         desc='Pretrained Distribution',
         save_path=f'{OUTPUT_DIR}/pretrained_distribution_2d.png'
     )
+    
+    # Toy reward model
+    reward = ToyRewardModel()
 
     # Ground truth of reward-tilted distribution
-    reward_tilted_dataset = dataset  # TODO: Implement reward-tilted distribution
+    reward_tilted_dataset = RewardTiltedMoGDataset(
+        prior_dataset=dataset,
+        reward_model=reward
+    )
     visualize_dataset_2d(
         reward_tilted_dataset,
         desc='Reward-Tilted Distribution',
@@ -34,8 +40,7 @@ def main():
     )
 
     return
-
-    reward = ToyRewardModel()
+    
     sampler = SMCSampler()
 
     samples = sampler.sample(dataset, reward)
