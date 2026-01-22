@@ -1,5 +1,4 @@
 import numpy as np
-from scipy.sparse import dia_matrix
 
 from reward import RewardModel
 
@@ -101,20 +100,20 @@ class RewardTiltedMoGDataset(MoGDataset):
         )
 
         # Posterior means
-        self.means = np.array([
-            self.cov @ \
-            (np.linalg.inv(prior_dataset.cov) @ prior_dataset.means[idx] + \
-            np.linalg.inv(reward_model.target_cov) @ reward_model.target_mean)
-            for idx in range(self.num_gaussians)
-        ])
+        prior_cov_inv = np.linalg.inv(prior_dataset.cov)
+        reward_cov_inv = np.linalg.inv(reward_model.target_cov)
+        reward_term = reward_cov_inv @ reward_model.target_mean
+
+        self.means = (prior_dataset.means @ prior_cov_inv.T + reward_term) @ self.cov.T
 
         # Reweighted mixture weights
         diffs = prior_dataset.means - reward_model.target_mean
-        self.weights = np.array([
-            np.exp(-0.5 * ((diffs[idx].T @ np.linalg.inv(prior_dataset.cov + reward_model.target_cov)) @ diffs[idx])) \
-            for idx in range(self.num_gaussians)
-        ])
-        self.weights = self.weights / np.sum(self.weights)
+        cov_sum_inv = np.linalg.inv(prior_dataset.cov + reward_model.target_cov)
+        log_weights = -0.5 * np.sum(diffs @ cov_sum_inv * diffs, axis=1)
+
+        log_weights -= np.max(log_weights)  # Log-sum-exp trick
+        self.weights = np.exp(log_weights)
+        self.weights /= np.sum(self.weights)
 
         # Generate new samples from this posterior
         self.samples = self._generate_samples()
