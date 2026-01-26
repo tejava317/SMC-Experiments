@@ -30,9 +30,9 @@ class MoGScoreNetwork(ScoreNetwork):
     Score network for MoG distribution (Use an analytic score).
     
     For VP-SDE, the noisy distribution at time t is:
-        p_t(x) = ∫ N(x; √ᾱ_t * μ_k, ᾱ_t * Σ + (1-ᾱ_t) * I) * w_k
+        p_t(x) = Σ_k w_k * N(x; √ᾱ_t * μ_k, ᾱ_t * Σ + (1-ᾱ_t) * I)
     
-    where ᾱ_t = exp(-0.5 * ∫_0^t β(s) ds)
+    where ᾱ_t = exp(-∫_0^t β(s) ds)
     """
     def __init__(self, dataset: MoGDataset, noise_scheduler):
         """
@@ -53,16 +53,18 @@ class MoGScoreNetwork(ScoreNetwork):
     
     def _get_alpha_bar(self, t):
         """
-        Compute ᾱ(t) = exp(-0.5 * ∫_0^t β(s) ds) for VP-SDE.
+        Compute ᾱ(t) = exp(-∫_0^t β(s) ds) for VP-SDE.
         
         For linear schedule β(t) = β_1 + t*(β_T - β_1):
         ∫_0^t β(s) ds = β_1*t + 0.5*(β_T - β_1)*t²
+        
+        Forward process: x_t = √ᾱ_t * x_0 + √(1 - ᾱ_t) * ε
         """
         beta_1 = self.noise_scheduler.beta_min
         beta_T = self.noise_scheduler.beta_max
         
         integral = beta_1 * t + 0.5 * (beta_T - beta_1) * (t ** 2)
-        alpha_bar = np.exp(-0.5 * integral)
+        alpha_bar = np.exp(-integral)
         return alpha_bar
     
     def forward(self, x, t):

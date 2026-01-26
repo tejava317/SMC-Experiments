@@ -95,10 +95,12 @@ class NoiseScheduler:
     
     def get_alpha_bar(self, t):
         """
-        Compute ᾱ(t) = exp(-0.5 * ∫_0^t β(s) ds) for VP-SDE.
+        Compute ᾱ(t) = exp(-∫_0^t β(s) ds) for VP-SDE.
+        
+        For the forward process x_t = √ᾱ_t * x_0 + √(1 - ᾱ_t) * ε
         """
         integral = self.beta_min * t + 0.5 * (self.beta_max - self.beta_min) * (t ** 2)
-        return np.exp(-0.5 * integral)
+        return np.exp(-integral)
 
 
 class RewardScheduler:
@@ -140,6 +142,93 @@ class RewardScheduler:
             Gradient of β_t.
         """
         return -(self.beta_end - self.beta_start)
+
+
+class SDESampler:
+    """
+    Pure VP-SDE reverse sampler (no reward).
+    Used to verify that the basic SDE implementation correctly recovers
+    the pretrained distribution.
+    
+    VP-SDE Reverse:
+        dx = [f(x,t) - g(t)²·score(x,t)]dt + g(t)dw̄
+    
+    where f(x,t) = -0.5*β(t)*x, g(t) = √β(t)
+    """
+    def __init__(
+        self,
+        noise_scheduler: NoiseScheduler,
+        score_network: ScoreNetwork,
+        smc_config: SMCConfig
+    ):
+        """
+        Initialize the SDE sampler.
+
+        Args:
+            noise_scheduler: Noise scheduler for VP-SDE.
+            score_network: Score network for computing ∇log p_t(x).
+            smc_config: Configuration (uses num_particles, num_steps, dim).
+        """
+        self.noise_scheduler = noise_scheduler
+        self.score_network = score_network
+        
+        self.num_particles = smc_config.num_particles
+        self.num_steps = smc_config.num_steps
+        self.dim = smc_config.dim
+    
+    def _reverse_sde_step(self, particles, score, t, dt):
+        """
+        One step of VP-SDE reverse process using Euler-Maruyama.
+        
+        x_{new} = x + [0.5*β(t)*x + β(t)*score] * dt + √β(t) * √dt * z
+        
+        Args:
+            particles: Current particles (N, D).
+            score: Score ∇log p_t(x) at current position (N, D).
+            t: Current time.
+            dt: Time step size (positive).
+        
+        Returns:
+            Updated particles.
+        """
+        beta_t = self.noise_scheduler.get_beta(t)
+        g_t = self.noise_scheduler.diffusion_coefficient(t)  # √β(t)
+        
+        # Reverse drift: 0.5*β*x + β*score = 0.5*β*x + g²*score
+        drift = 0.5 * beta_t * particles + beta_t * score
+        
+        # Noise term
+        noise = np.random.standard_normal(particles.shape)
+        
+        # Euler-Maruyama step
+        particles_new = particles + drift * dt + g_t * np.sqrt(dt) * noise
+        
+        return particles_new
+    
+    def sample(self):
+        """
+        Sample from the pretrained distribution using VP-SDE reverse process.
+        
+        Returns:
+            Final particles (N, D).
+        """
+        # Initialize from prior N(0, I)
+        particles = np.random.standard_normal((self.num_particles, self.dim))
+        
+        timesteps = self.noise_scheduler.timesteps  # [1.0, ..., eps]
+        
+        for k in tqdm(range(self.num_steps - 1), desc="SDE Sampling"):
+            t_k = timesteps[k]
+            t_k_next = timesteps[k + 1]
+            dt = t_k - t_k_next  # positive (time decreases)
+            
+            # Compute score at current position
+            score = self.score_network.forward(particles, t_k)
+            
+            # Move particles
+            particles = self._reverse_sde_step(particles, score, t_k, dt)
+        
+        return particles
 
 
 class SMCSampler:
@@ -333,3 +422,4 @@ class SMCSampler:
                 self.log_weights = self.log_weights - np.mean(self.log_weights)
 
         return self.particles, self.log_weights
+

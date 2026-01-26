@@ -4,7 +4,7 @@ from datetime import datetime
 from dataset import Dataset, MoGDataset, RewardTiltedMoGDataset
 from reward import ToyRewardModel
 from model import MoGScoreNetwork
-from sampler import SMCConfig, NoiseScheduler, RewardScheduler, SMCSampler
+from sampler import SMCConfig, NoiseScheduler, RewardScheduler, SDESampler, SMCSampler
 from utils import set_seed, visualize_dataset_2d
 
 # Output directory
@@ -40,22 +40,37 @@ def main():
         save_path=f'{OUTPUT_DIR}/reward_tilted_distribution_2d.png'
     )
 
-    # SMC implementation
+    # Common setup
     smc_config = SMCConfig(dim=dataset.dim)
     noise_scheduler = NoiseScheduler(smc_config=smc_config)
     score_network = MoGScoreNetwork(dataset=dataset, noise_scheduler=noise_scheduler)
-    reward_scheduler = RewardScheduler()
-    sampler = SMCSampler(
+
+    # 1. Pure SDE sampler (no reward) - should recover pretrained distribution
+    sde_sampler = SDESampler(
+        noise_scheduler=noise_scheduler,
+        score_network=score_network,
+        smc_config=smc_config
+    )
+    sde_particles = sde_sampler.sample()
+    visualize_dataset_2d(
+        Dataset(samples=sde_particles),
+        desc='SDE Distribution (should match Pretrained)',
+        save_path=f'{OUTPUT_DIR}/sde_distribution_2d.png'
+    )
+
+    # 2. SMC sampler (with reward) - should recover reward-tilted distribution
+    reward_scheduler = RewardScheduler(beta_end=2.0)
+    smc_sampler = SMCSampler(
         noise_scheduler=noise_scheduler,
         score_network=score_network,
         reward_model=reward,
         reward_scheduler=reward_scheduler,
         smc_config=smc_config
     )
-    particles, _ = sampler.sample()
+    smc_particles, _ = smc_sampler.sample()
     visualize_dataset_2d(
-        Dataset(samples=particles),
-        desc='SMC Distribution',
+        Dataset(samples=smc_particles),
+        desc='SMC Distribution (should match Reward-Tilted)',
         save_path=f'{OUTPUT_DIR}/smc_distribution_2d.png'
     )
 

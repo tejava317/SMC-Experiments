@@ -21,18 +21,21 @@ def visualize_dataset_2d(dataset, desc: str, save_path: str | None = None):
     samples = dataset.get_samples()
     n_dims = samples.shape[1]
     
-    # Apply PCA if data has more than 2 dimensions
-    if n_dims > 2:
-        pca = PCA(n_components=2)
-        samples_2d = pca.fit_transform(samples)
-        x = samples_2d[:, 0]
-        y = samples_2d[:, 1]
-        explained_variance = pca.explained_variance_ratio_
-        use_pca = True
-    else:
-        x = samples[:, 0]
-        y = samples[:, 1]
-        use_pca = False
+    # # Apply PCA if data has more than 2 dimensions
+    # if n_dims > 2:
+    #     pca = PCA(n_components=2)
+    #     samples_2d = pca.fit_transform(samples)
+    #     x = samples_2d[:, 0]
+    #     y = samples_2d[:, 1]
+    #     explained_variance = pca.explained_variance_ratio_
+    #     use_pca = True
+    # else:
+    #     x = samples[:, 0]
+    #     y = samples[:, 1]
+    #     use_pca = False
+    x = samples[:, 0]
+    y = samples[:, 1]
+    use_pca = False
     
     # Create grid for contour plot
     x_min, x_max = x.min() - 10, x.max() + 10
@@ -54,11 +57,12 @@ def visualize_dataset_2d(dataset, desc: str, save_path: str | None = None):
     elif desc == "Reward-Tilted Distribution":
         contour_color = 'orangered'
         scatter_color = 'tomato'
-    elif desc == 'SMC Distribution':
+    # elif desc == 'SMC Distribution':
+    else:
         contour_color = 'darkolivegreen'
         scatter_color = 'darkgreen'
-    else:
-        raise ValueError(f'Invalid description: {desc}')
+    # else:
+    #     raise ValueError(f'Invalid description: {desc}')
     
     # Plot
     plt.figure(figsize=(10, 8))
@@ -69,14 +73,17 @@ def visualize_dataset_2d(dataset, desc: str, save_path: str | None = None):
     # Scatter plot
     plt.scatter(x, y, alpha=0.4, s=8, c=scatter_color, edgecolors='none')
     
-    if use_pca:
-        plt.xlabel(f'PC1 ({explained_variance[0]:.1%} variance)')
-        plt.ylabel(f'PC2 ({explained_variance[1]:.1%} variance)')
-        plt.title(f'{desc} 2D Projection (PCA)')
-    else:
-        plt.xlabel('Dimension 1')
-        plt.ylabel('Dimension 2')
-        plt.title(f'{desc} 2D Projection')
+    # if use_pca:
+    #     plt.xlabel(f'PC1 ({explained_variance[0]:.1%} variance)')
+    #     plt.ylabel(f'PC2 ({explained_variance[1]:.1%} variance)')
+    #     plt.title(f'{desc} 2D Projection (PCA)')
+    # else:
+    #     plt.xlabel('Dimension 1')
+    #     plt.ylabel('Dimension 2')
+    #     plt.title(f'{desc} 2D Projection')
+    plt.xlabel('Dimension 1')
+    plt.ylabel('Dimension 2')
+    plt.title(f'{desc} 2D Projection')
     plt.axis('equal')
     plt.grid(True, alpha=0.3)
     
