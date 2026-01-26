@@ -1,0 +1,116 @@
+import numpy as np
+from scipy.special import logsumexp
+
+from dataset import MoGDataset
+
+
+class ScoreNetwork:
+    """
+    Base abstract class for score network.
+    """
+    def __init__(self):
+        pass
+
+    def forward(self, x, t):
+        """
+        Forward pass to predict the score ∇_x log p_t(x).
+        
+        Args:
+            x: Input samples of shape (num_samples, dim).
+            t: Time step (continuous time in [0, 1]).
+        
+        Returns:
+            Score of shape (num_samples, dim).
+        """
+        raise NotImplementedError()
+
+
+class MoGScoreNetwork(ScoreNetwork):
+    """
+    Score network for MoG distribution (Use an analytic score).
+    
+    For VP-SDE, the noisy distribution at time t is:
+        p_t(x) = ∫ N(x; √ᾱ_t * μ_k, ᾱ_t * Σ + (1-ᾱ_t) * I) * w_k
+    
+    where ᾱ_t = exp(-0.5 * ∫_0^t β(s) ds)
+    """
+    def __init__(self, dataset: MoGDataset, noise_scheduler):
+        """
+        Initialize the score network for MoG distribution.
+
+        Args:
+            dataset: MoG dataset
+            noise_scheduler: NoiseScheduler for computing α_bar(t)
+        """
+        self.dataset = dataset
+        self.noise_scheduler = noise_scheduler
+        
+        # Cache dataset parameters
+        self.means = dataset.means  # (K, D)
+        self.cov_scale = dataset.cov_scale
+        self.weights = dataset.weights  # (K,)
+        self.dim = dataset.dim
+    
+    def _get_alpha_bar(self, t):
+        """
+        Compute ᾱ(t) = exp(-0.5 * ∫_0^t β(s) ds) for VP-SDE.
+        
+        For linear schedule β(t) = β_1 + t*(β_T - β_1):
+        ∫_0^t β(s) ds = β_1*t + 0.5*(β_T - β_1)*t²
+        """
+        beta_1 = self.noise_scheduler.beta_min
+        beta_T = self.noise_scheduler.beta_max
+        
+        integral = beta_1 * t + 0.5 * (beta_T - beta_1) * (t ** 2)
+        alpha_bar = np.exp(-0.5 * integral)
+        return alpha_bar
+    
+    def forward(self, x, t):
+        """
+        Compute the analytic score ∇_x log p_t(x) for noisy MoG.
+        
+        At time t, each component k has:
+            - Mean: √ᾱ_t * μ_k
+            - Covariance: ᾱ_t * Σ + (1-ᾱ_t) * I = (ᾱ_t * cov_scale + (1-ᾱ_t)) * I
+        
+        Score = Σ_k posterior_weight_k * score_k
+        where score_k = -Σ_t^{-1} * (x - √ᾱ_t * μ_k)
+
+        Args:
+            x: Input samples of shape (num_samples, dim).
+            t: Time step (continuous time in [0, 1]).
+
+        Returns:
+            Score of shape (num_samples, dim).
+        """
+        alpha_bar = self._get_alpha_bar(t)
+        
+        # Noisy component parameters
+        sqrt_alpha_bar = np.sqrt(alpha_bar)
+        noisy_means = sqrt_alpha_bar * self.means  # (K, D)
+        noisy_var = alpha_bar * self.cov_scale + (1 - alpha_bar)  # scalar (isotropic)
+        
+        # Compute log probabilities for each component: log N(x; noisy_mean_k, noisy_var * I)
+        # x: (N, D), noisy_means: (K, D)
+        diff = x[:, np.newaxis, :] - noisy_means[np.newaxis, :, :]  # (N, K, D)
+        sq_dist = np.sum(diff ** 2, axis=2)  # (N, K)
+        
+        log_norm_const = -0.5 * self.dim * np.log(2 * np.pi * noisy_var)
+        log_probs = log_norm_const - 0.5 * sq_dist / noisy_var  # (N, K)
+        
+        # Add log weights
+        log_weights = np.log(self.weights)  # (K,)
+        log_weighted_probs = log_probs + log_weights  # (N, K)
+        
+        # Posterior weights: softmax over components
+        log_posterior = log_weighted_probs - logsumexp(log_weighted_probs, axis=1, keepdims=True)
+        posterior_weights = np.exp(log_posterior)  # (N, K)
+        
+        # Score for each component: -1/noisy_var * (x - noisy_mean_k)
+        # diff is (x - noisy_mean_k), so score_k = -diff / noisy_var
+        component_scores = -diff / noisy_var  # (N, K, D)
+        
+        # Weighted sum of component scores
+        score = np.sum(posterior_weights[:, :, np.newaxis] * component_scores, axis=1)  # (N, D)
+        
+        return score

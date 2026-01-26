@@ -1,6 +1,7 @@
 import numpy as np
 import matplotlib.pyplot as plt
 from scipy.stats import gaussian_kde
+from sklearn.decomposition import PCA
 
 
 def set_seed(seed):
@@ -8,19 +9,30 @@ def set_seed(seed):
 
 def visualize_dataset_2d(dataset, desc: str, save_path: str | None = None):
     """
-    Visualize the dataset in a 2D projection (using first two dimensions).
+    Visualize the dataset in a 2D projection.
+    Uses PCA for dimensionality reduction when data has more than 2 dimensions.
     Includes scatter plot and density contour lines.
 
     Args:
-        dataset: Dataset to visualize
+        dataset: Dataset object containing samples
         desc: Description of the dataset
         save_path: Path to save the figure
     """
     samples = dataset.get_samples()
+    n_dims = samples.shape[1]
     
-    # Use only the first two dimensions for visualization
-    x = samples[:, 0]
-    y = samples[:, 1]
+    # Apply PCA if data has more than 2 dimensions
+    if n_dims > 2:
+        pca = PCA(n_components=2)
+        samples_2d = pca.fit_transform(samples)
+        x = samples_2d[:, 0]
+        y = samples_2d[:, 1]
+        explained_variance = pca.explained_variance_ratio_
+        use_pca = True
+    else:
+        x = samples[:, 0]
+        y = samples[:, 1]
+        use_pca = False
     
     # Create grid for contour plot
     x_min, x_max = x.min() - 10, x.max() + 10
@@ -36,12 +48,17 @@ def visualize_dataset_2d(dataset, desc: str, save_path: str | None = None):
     density = kde(positions).reshape(xx.shape)
     
     # Set colors based on desc
-    if desc == "Reward-Tilted Distribution":
-        contour_color = 'orangered'
-        scatter_color = 'tomato'
-    else:  # Pretrained Distribution or others
+    if desc == 'Pretrained Distribution':  # Pretrained Distribution or others
         contour_color = 'darkblue'
         scatter_color = 'navy'
+    elif desc == "Reward-Tilted Distribution":
+        contour_color = 'orangered'
+        scatter_color = 'tomato'
+    elif desc == 'SMC Distribution':
+        contour_color = 'darkolivegreen'
+        scatter_color = 'darkgreen'
+    else:
+        raise ValueError(f'Invalid description: {desc}')
     
     # Plot
     plt.figure(figsize=(10, 8))
@@ -52,9 +69,14 @@ def visualize_dataset_2d(dataset, desc: str, save_path: str | None = None):
     # Scatter plot
     plt.scatter(x, y, alpha=0.4, s=8, c=scatter_color, edgecolors='none')
     
-    plt.xlabel('Dimension 1')
-    plt.ylabel('Dimension 2')
-    plt.title(f'{desc} 2D Projection')
+    if use_pca:
+        plt.xlabel(f'PC1 ({explained_variance[0]:.1%} variance)')
+        plt.ylabel(f'PC2 ({explained_variance[1]:.1%} variance)')
+        plt.title(f'{desc} 2D Projection (PCA)')
+    else:
+        plt.xlabel('Dimension 1')
+        plt.ylabel('Dimension 2')
+        plt.title(f'{desc} 2D Projection')
     plt.axis('equal')
     plt.grid(True, alpha=0.3)
     

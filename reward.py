@@ -65,7 +65,7 @@ class ToyRewardModel(RewardModel):
             The quadratic reward for the given sample.
         """
         diff = x - self.target_mean
-        return -0.5 * np.dot(diff, diff) / self.target_cov_scale
+        return -0.5 * np.sum(diff ** 2, axis=-1) / self.target_cov_scale
 
     def compute_grad(self, x: np.ndarray) -> np.ndarray:
         """

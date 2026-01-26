@@ -1,9 +1,10 @@
 import os
 from datetime import datetime
 
-from dataset import MoGDataset, RewardTiltedMoGDataset
+from dataset import Dataset, MoGDataset, RewardTiltedMoGDataset
 from reward import ToyRewardModel
-from sampler import SMCSampler
+from model import MoGScoreNetwork
+from sampler import SMCConfig, NoiseScheduler, RewardScheduler, SMCSampler
 from utils import set_seed, visualize_dataset_2d
 
 # Output directory
@@ -26,7 +27,7 @@ def main():
     )
     
     # Toy reward model
-    reward = ToyRewardModel()
+    reward = ToyRewardModel(dim=dataset.dim)
 
     # Ground truth of reward-tilted distribution
     reward_tilted_dataset = RewardTiltedMoGDataset(
@@ -39,11 +40,26 @@ def main():
         save_path=f'{OUTPUT_DIR}/reward_tilted_distribution_2d.png'
     )
 
-    return
-    
-    sampler = SMCSampler()
+    # SMC implementation
+    smc_config = SMCConfig(dim=dataset.dim)
+    noise_scheduler = NoiseScheduler(smc_config=smc_config)
+    score_network = MoGScoreNetwork(dataset=dataset, noise_scheduler=noise_scheduler)
+    reward_scheduler = RewardScheduler()
+    sampler = SMCSampler(
+        noise_scheduler=noise_scheduler,
+        score_network=score_network,
+        reward_model=reward,
+        reward_scheduler=reward_scheduler,
+        smc_config=smc_config
+    )
+    particles, _ = sampler.sample()
+    visualize_dataset_2d(
+        Dataset(samples=particles),
+        desc='SMC Distribution',
+        save_path=f'{OUTPUT_DIR}/smc_distribution_2d.png'
+    )
 
-    samples = sampler.sample(dataset, reward)
+    return
 
 
 if __name__ == "__main__":

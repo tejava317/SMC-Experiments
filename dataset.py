@@ -1,4 +1,5 @@
 import numpy as np
+from scipy.special import logsumexp
 
 from reward import RewardModel
 
@@ -7,8 +8,8 @@ class Dataset:
     """
     Base abstract class for dataset.
     """
-    def __init__(self):
-        self.samples = np.array([])
+    def __init__(self, samples: np.ndarray = None):
+        self.samples = samples if samples is not None else np.array([])
 
     def get_samples(self) -> np.ndarray:
         """
@@ -69,11 +70,42 @@ class MoGDataset(Dataset):
         ])
         return samples
     
-    def get_log_prob(self):
+    def get_score(self) -> np.ndarray:
         """
-        Compute and return the log probability of the samples.
+        Compute the analytic score ∇_x log p(x) of the MoG distribution for self.samples.
+        
+        score = Σ_k posterior_weight_k(x) * score_k(x)
+        
+        where:
+            - posterior_weight_k(x) ∝ w_k * N(x|μ_k, Σ)
+            - score_k(x) = -Σ^{-1} * (x - μ_k) = -(x - μ_k) / cov_scale
+
+        Returns:
+            Score of shape (num_samples, dim).
         """
-        pass  # TODO: Implement log probability computation
+        x = self.samples
+        
+        diff = x[:, np.newaxis, :] - self.means[np.newaxis, :, :]
+        sq_dist = np.sum(diff ** 2, axis=2)
+        
+        # Log probability for each component (up to constant)
+        log_probs = -0.5 * sq_dist / self.cov_scale
+        
+        # Add log weights
+        log_weights = np.log(self.weights)
+        log_weighted_probs = log_probs + log_weights
+        
+        # Posterior weights: softmax over components
+        log_posterior = log_weighted_probs - logsumexp(log_weighted_probs, axis=1, keepdims=True)
+        posterior_weights = np.exp(log_posterior)
+        
+        # Score for each component: -(x - μ_k) / cov_scale
+        component_scores = -diff / self.cov_scale
+        
+        # Weighted sum of component scores
+        score = np.sum(posterior_weights[:, :, np.newaxis] * component_scores, axis=1)
+        
+        return score
 
 
 class RewardTiltedMoGDataset(MoGDataset):
