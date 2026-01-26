@@ -1,5 +1,4 @@
-import numpy as np
-from scipy.special import logsumexp
+import torch
 
 from dataset import MoGDataset
 
@@ -8,10 +7,10 @@ class ScoreNetwork:
     """
     Base abstract class for score network.
     """
-    def __init__(self):
-        pass
+    def __init__(self, device: str = "cpu"):
+        self.device = device
 
-    def forward(self, x, t):
+    def forward(self, x: torch.Tensor, t: float) -> torch.Tensor:
         """
         Forward pass to predict the score ∇_x log p_t(x).
         
@@ -34,14 +33,16 @@ class MoGScoreNetwork(ScoreNetwork):
     
     where ᾱ_t = exp(-∫_0^t β(s) ds)
     """
-    def __init__(self, dataset: MoGDataset, noise_scheduler):
+    def __init__(self, dataset: MoGDataset, noise_scheduler, device: str = "cpu"):
         """
         Initialize the score network for MoG distribution.
 
         Args:
             dataset: MoG dataset
             noise_scheduler: NoiseScheduler for computing α_bar(t)
+            device: Device to use for computation
         """
+        super().__init__(device)
         self.dataset = dataset
         self.noise_scheduler = noise_scheduler
         
@@ -51,7 +52,7 @@ class MoGScoreNetwork(ScoreNetwork):
         self.weights = dataset.weights  # (K,)
         self.dim = dataset.dim
     
-    def _get_alpha_bar(self, t):
+    def _get_alpha_bar(self, t: float) -> float:
         """
         Compute ᾱ(t) = exp(-∫_0^t β(s) ds) for VP-SDE.
         
@@ -64,10 +65,10 @@ class MoGScoreNetwork(ScoreNetwork):
         beta_T = self.noise_scheduler.beta_max
         
         integral = beta_1 * t + 0.5 * (beta_T - beta_1) * (t ** 2)
-        alpha_bar = np.exp(-integral)
+        alpha_bar = torch.exp(torch.tensor(-integral, device=self.device))
         return alpha_bar
     
-    def forward(self, x, t):
+    def forward(self, x: torch.Tensor, t: float) -> torch.Tensor:
         """
         Compute the analytic score ∇_x log p_t(x) for noisy MoG.
         
@@ -88,31 +89,31 @@ class MoGScoreNetwork(ScoreNetwork):
         alpha_bar = self._get_alpha_bar(t)
         
         # Noisy component parameters
-        sqrt_alpha_bar = np.sqrt(alpha_bar)
+        sqrt_alpha_bar = torch.sqrt(alpha_bar)
         noisy_means = sqrt_alpha_bar * self.means  # (K, D)
         noisy_var = alpha_bar * self.cov_scale + (1 - alpha_bar)  # scalar (isotropic)
         
         # Compute log probabilities for each component: log N(x; noisy_mean_k, noisy_var * I)
         # x: (N, D), noisy_means: (K, D)
-        diff = x[:, np.newaxis, :] - noisy_means[np.newaxis, :, :]  # (N, K, D)
-        sq_dist = np.sum(diff ** 2, axis=2)  # (N, K)
+        diff = x[:, None, :] - noisy_means[None, :, :]  # (N, K, D)
+        sq_dist = torch.sum(diff ** 2, dim=2)  # (N, K)
         
-        log_norm_const = -0.5 * self.dim * np.log(2 * np.pi * noisy_var)
+        log_norm_const = -0.5 * self.dim * torch.log(2 * torch.pi * noisy_var)
         log_probs = log_norm_const - 0.5 * sq_dist / noisy_var  # (N, K)
         
         # Add log weights
-        log_weights = np.log(self.weights)  # (K,)
+        log_weights = torch.log(self.weights)  # (K,)
         log_weighted_probs = log_probs + log_weights  # (N, K)
         
         # Posterior weights: softmax over components
-        log_posterior = log_weighted_probs - logsumexp(log_weighted_probs, axis=1, keepdims=True)
-        posterior_weights = np.exp(log_posterior)  # (N, K)
+        log_posterior = log_weighted_probs - torch.logsumexp(log_weighted_probs, dim=1, keepdim=True)
+        posterior_weights = torch.exp(log_posterior)  # (N, K)
         
         # Score for each component: -1/noisy_var * (x - noisy_mean_k)
         # diff is (x - noisy_mean_k), so score_k = -diff / noisy_var
         component_scores = -diff / noisy_var  # (N, K, D)
         
         # Weighted sum of component scores
-        score = np.sum(posterior_weights[:, :, np.newaxis] * component_scores, axis=1)  # (N, D)
+        score = torch.sum(posterior_weights[:, :, None] * component_scores, dim=1)  # (N, D)
         
         return score

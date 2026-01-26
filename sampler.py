@@ -1,4 +1,4 @@
-import numpy as np
+import torch
 from dataclasses import dataclass
 from tqdm import tqdm
 
@@ -23,6 +23,9 @@ class SMCConfig:
 
     # Dataset information
     dim: int = 30
+
+    # Device
+    device: str = "cpu"
 
 
 class NoiseScheduler:
@@ -49,12 +52,13 @@ class NoiseScheduler:
         self.beta_min = smc_config.beta_min
         self.beta_max = smc_config.beta_max
         self.eps = smc_config.eps
+        self.device = smc_config.device
 
         # Continuous timesteps t ∈ [0, 1]
-        self.timesteps = np.linspace(1.0, self.eps, self.num_steps)  # Reverse process
+        self.timesteps = torch.linspace(1.0, self.eps, self.num_steps, device=self.device)  # Reverse process
         self.dt = self.timesteps[1] - self.timesteps[0]
     
-    def get_beta(self, t):
+    def get_beta(self, t: float) -> float:
         """
         Get β(t) at continuous time t ∈ [0, 1].
         Linear schedule: β(t) = β_min + t * (β_max - β_min)
@@ -67,7 +71,7 @@ class NoiseScheduler:
         """
         return self.beta_min + t * (self.beta_max - self.beta_min)
     
-    def drift_coefficient(self, t):
+    def drift_coefficient(self, t: float) -> float:
         """
         Get the drift coefficient f(t) for VP-SDE.
         f(x, t) = -0.5 * β(t) * x
@@ -80,7 +84,7 @@ class NoiseScheduler:
         """
         return -0.5 * self.get_beta(t)
     
-    def diffusion_coefficient(self, t):
+    def diffusion_coefficient(self, t: float) -> float:
         """
         Get the diffusion coefficient g(t) for VP-SDE.
         g(t) = √β(t)
@@ -91,16 +95,16 @@ class NoiseScheduler:
         Returns:
             Diffusion coefficient at time t.
         """
-        return np.sqrt(self.get_beta(t))
+        return self.get_beta(t) ** 0.5
     
-    def get_alpha_bar(self, t):
+    def get_alpha_bar(self, t: float) -> float:
         """
         Compute ᾱ(t) = exp(-∫_0^t β(s) ds) for VP-SDE.
         
         For the forward process x_t = √ᾱ_t * x_0 + √(1 - ᾱ_t) * ε
         """
         integral = self.beta_min * t + 0.5 * (self.beta_max - self.beta_min) * (t ** 2)
-        return np.exp(-integral)
+        return torch.exp(torch.tensor(-integral, device=self.device))
 
 
 class RewardScheduler:
@@ -175,8 +179,9 @@ class SDESampler:
         self.num_particles = smc_config.num_particles
         self.num_steps = smc_config.num_steps
         self.dim = smc_config.dim
+        self.device = smc_config.device
     
-    def _reverse_sde_step(self, particles, score, t, dt):
+    def _reverse_sde_step(self, particles: torch.Tensor, score: torch.Tensor, t: float, dt: float) -> torch.Tensor:
         """
         One step of VP-SDE reverse process using Euler-Maruyama.
         
@@ -198,14 +203,14 @@ class SDESampler:
         drift = 0.5 * beta_t * particles + beta_t * score
         
         # Noise term
-        noise = np.random.standard_normal(particles.shape)
+        noise = torch.randn_like(particles)
         
         # Euler-Maruyama step
-        particles_new = particles + drift * dt + g_t * np.sqrt(dt) * noise
+        particles_new = particles + drift * dt + g_t * (dt ** 0.5) * noise
         
         return particles_new
     
-    def sample(self):
+    def sample(self) -> torch.Tensor:
         """
         Sample from the pretrained distribution using VP-SDE reverse process.
         
@@ -213,13 +218,13 @@ class SDESampler:
             Final particles (N, D).
         """
         # Initialize from prior N(0, I)
-        particles = np.random.standard_normal((self.num_particles, self.dim))
+        particles = torch.randn(self.num_particles, self.dim, device=self.device)
         
         timesteps = self.noise_scheduler.timesteps  # [1.0, ..., eps]
         
         for k in tqdm(range(self.num_steps - 1), desc="SDE Sampling"):
-            t_k = timesteps[k]
-            t_k_next = timesteps[k + 1]
+            t_k = timesteps[k].item()
+            t_k_next = timesteps[k + 1].item()
             dt = t_k - t_k_next  # positive (time decreases)
             
             # Compute score at current position
@@ -265,23 +270,24 @@ class SMCSampler:
 
         # Dataset information
         self.dim = smc_config.dim
+        self.device = smc_config.device
         
         self.particles = None
         self.log_weights = None
     
-    def _initialize_particles(self):
+    def _initialize_particles(self) -> torch.Tensor:
         """
         Initialize the particles from prior distribution (standard Gaussian).
         """
-        return np.random.standard_normal((self.num_particles, self.dim))
+        return torch.randn(self.num_particles, self.dim, device=self.device)
     
-    def _initialize_weights(self):
+    def _initialize_weights(self) -> torch.Tensor:
         """
         Initialize the weights for SMC (uniform).
         """
-        return np.zeros(self.num_particles)
+        return torch.zeros(self.num_particles, device=self.device)
     
-    def _move_particles(self, particles, score, t_k, dt, grad_r=None):
+    def _move_particles(self, particles: torch.Tensor, score: torch.Tensor, t_k: float, dt: float, grad_r: torch.Tensor = None) -> torch.Tensor:
         """
         Modified for Reward-tilted SDE (Prop 3.4 / Eq 29).
         Drift adjustment: Adds (β_t / 2) * σ_t^2 * ∇r(x) to the score term.
@@ -304,14 +310,14 @@ class SMCSampler:
         # Reverse SDE step
         reverse_drift = f_coef * particles - diffusion_sq * effective_score
         
-        noise = np.random.standard_normal(particles.shape)
+        noise = torch.randn_like(particles)
         
         # Euler-Maruyama (dt is positive here representing the step size)
-        particles_new = particles - reverse_drift * dt + g_coef * np.sqrt(np.abs(dt)) * noise
+        particles_new = particles - reverse_drift * dt + g_coef * (abs(dt) ** 0.5) * noise
         
         return particles_new
 
-    def _reweights(self, particles, score, grad_r, r_val, t_k, dt):
+    def _reweights(self, particles: torch.Tensor, score: torch.Tensor, grad_r: torch.Tensor, r_val: torch.Tensor, t_k: float, dt: float) -> torch.Tensor:
         """
         Compute FKC weight update (Prop 3.4 / Eq 30).
         dw_t = [ dβ/dt * r + <β∇r, (σ²/2)∇log q - f(x)> ] dt
@@ -339,43 +345,38 @@ class SMCSampler:
         
         # Inner product <∇r, ...>
         # grad_r shape: (N, dim), vec_inner shape: (N, dim) -> dot product per particle
-        inner_product = np.sum(grad_r * vec_inner, axis=1)
+        inner_product = torch.sum(grad_r * vec_inner, dim=1)
         term2 = beta_t * inner_product
 
         # 4. Total log-weight change g_t(x)
         log_weight_change = term1 + term2
         
         # Update log weights (accumulate)
-        self.log_weights = self.log_weights + log_weight_change * np.abs(dt)
+        self.log_weights = self.log_weights + log_weight_change * abs(dt)
         
         return self.log_weights
 
-    def _compute_ess(self):
+    def _compute_ess(self) -> float:
         # Convert log weights to linear weights for ESS calculation
-        max_log_w = np.max(self.log_weights)
-        w = np.exp(self.log_weights - max_log_w)
-        w = w / np.sum(w)
-        return 1.0 / np.sum(w ** 2)
+        max_log_w = torch.max(self.log_weights)
+        w = torch.exp(self.log_weights - max_log_w)
+        w = w / torch.sum(w)
+        return 1.0 / torch.sum(w ** 2).item()
 
     def _resample_particles(self):
         """Systematic resampling using log-weights."""
         # Convert log weights to normalized linear weights
-        max_log_w = np.max(self.log_weights)
-        weights = np.exp(self.log_weights - max_log_w)
-        weights = weights / np.sum(weights)
+        max_log_w = torch.max(self.log_weights)
+        weights = torch.exp(self.log_weights - max_log_w)
+        weights = weights / torch.sum(weights)
 
-        # Standard systematic resampling
-        cumsum = np.cumsum(weights)
-        cumsum[-1] = 1.0
-        u0 = np.random.uniform(0, 1.0 / self.num_particles)
-        u = u0 + np.arange(self.num_particles) / self.num_particles
-        indices = np.searchsorted(cumsum, u)
-        indices = np.clip(indices, 0, self.num_particles - 1)
+        # Multinomial resampling (simpler than systematic for torch)
+        indices = torch.multinomial(weights, self.num_particles, replacement=True)
 
         self.particles = self.particles[indices]
         
         # Reset weights after resampling
-        self.log_weights = np.zeros(self.num_particles)
+        self.log_weights = torch.zeros(self.num_particles, device=self.device)
 
     def sample(self):
         """
@@ -394,8 +395,8 @@ class SMCSampler:
         timesteps = self.noise_scheduler.timesteps
 
         for k in tqdm(range(self.num_steps - 1), desc="SMC Sampling"):
-            t_k = timesteps[k]
-            t_k_next = timesteps[k + 1]
+            t_k = timesteps[k].item()
+            t_k_next = timesteps[k + 1].item()
             dt = t_k - t_k_next
 
             # 1. Compute the score function and reward at CURRENT position
@@ -419,7 +420,6 @@ class SMCSampler:
             
             # Periodically normalize log weights for numerical stability
             if k % 50 == 0 and k > 0:
-                self.log_weights = self.log_weights - np.mean(self.log_weights)
+                self.log_weights = self.log_weights - torch.mean(self.log_weights)
 
         return self.particles, self.log_weights
-

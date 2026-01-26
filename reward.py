@@ -1,14 +1,14 @@
-import numpy as np
+import torch
 
 
 class RewardModel:
     """
     Base abstract class for reward model.
     """
-    def __init__(self):
-        pass
+    def __init__(self, device: str = "cpu"):
+        self.device = device
 
-    def compute(self, x: np.ndarray) -> float:
+    def compute(self, x: torch.Tensor) -> torch.Tensor:
         """
         Compute the reward for the given sample.
 
@@ -20,7 +20,7 @@ class RewardModel:
         """
         raise NotImplementedError()
 
-    def compute_grad(self, x: np.ndarray) -> np.ndarray:
+    def compute_grad(self, x: torch.Tensor) -> torch.Tensor:
         """
         Compute the gradient of the reward for the given sample.
 
@@ -44,17 +44,18 @@ class ToyRewardModel(RewardModel):
         self,
         dim=30,
         target_mean_scale=100,
-        target_cov_scale=400
+        target_cov_scale=400,
+        device: str = "cpu"
     ):
-        super().__init__()
+        super().__init__(device)
 
         self.dim = dim
         self.target_cov_scale = target_cov_scale
 
-        self.target_mean = np.random.normal(0, np.sqrt(target_mean_scale), size=dim)
-        self.target_cov = target_cov_scale * np.eye(dim)
+        self.target_mean = torch.randn(dim, device=device) * (target_mean_scale ** 0.5)
+        self.target_cov = target_cov_scale * torch.eye(dim, device=device)
 
-    def compute(self, x: np.ndarray) -> float:
+    def compute(self, x: torch.Tensor) -> torch.Tensor:
         """
         Compute the quadratic reward for the given sample.
 
@@ -65,9 +66,9 @@ class ToyRewardModel(RewardModel):
             The quadratic reward for the given sample.
         """
         diff = x - self.target_mean
-        return -0.5 * np.sum(diff ** 2, axis=-1) / self.target_cov_scale
+        return -0.5 * torch.sum(diff ** 2, dim=-1) / self.target_cov_scale
 
-    def compute_grad(self, x: np.ndarray) -> np.ndarray:
+    def compute_grad(self, x: torch.Tensor) -> torch.Tensor:
         """
         Compute the gradient of the quadratic reward for the given sample.
 

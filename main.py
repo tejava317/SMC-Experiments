@@ -1,4 +1,5 @@
 import os
+import torch
 from datetime import datetime
 
 from dataset import Dataset, MoGDataset, RewardTiltedMoGDataset
@@ -16,10 +17,14 @@ os.makedirs(OUTPUT_DIR, exist_ok=True)
 SEED = 42
 set_seed(SEED)
 
+# Device
+DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+print(f"Using device: {DEVICE}")
+
 
 def main():
     # MoG Setup
-    dataset = MoGDataset()
+    dataset = MoGDataset(device=DEVICE)
     visualize_dataset_2d(
         dataset,
         desc='Pretrained Distribution',
@@ -27,7 +32,7 @@ def main():
     )
     
     # Toy reward model
-    reward = ToyRewardModel(dim=dataset.dim)
+    reward = ToyRewardModel(dim=dataset.dim, device=DEVICE)
 
     # Ground truth of reward-tilted distribution
     reward_tilted_dataset = RewardTiltedMoGDataset(
@@ -41,9 +46,9 @@ def main():
     )
 
     # Common setup
-    smc_config = SMCConfig(dim=dataset.dim)
+    smc_config = SMCConfig(dim=dataset.dim, device=DEVICE)
     noise_scheduler = NoiseScheduler(smc_config=smc_config)
-    score_network = MoGScoreNetwork(dataset=dataset, noise_scheduler=noise_scheduler)
+    score_network = MoGScoreNetwork(dataset=dataset, noise_scheduler=noise_scheduler, device=DEVICE)
 
     # 1. Pure SDE sampler (no reward) - should recover pretrained distribution
     sde_sampler = SDESampler(
@@ -53,7 +58,7 @@ def main():
     )
     sde_particles = sde_sampler.sample()
     visualize_dataset_2d(
-        Dataset(samples=sde_particles),
+        Dataset(samples=sde_particles, device=DEVICE),
         desc='SDE Distribution (should match Pretrained)',
         save_path=f'{OUTPUT_DIR}/sde_distribution_2d.png'
     )
@@ -69,7 +74,7 @@ def main():
     )
     smc_particles, _ = smc_sampler.sample()
     visualize_dataset_2d(
-        Dataset(samples=smc_particles),
+        Dataset(samples=smc_particles, device=DEVICE),
         desc='SMC Distribution (should match Reward-Tilted)',
         save_path=f'{OUTPUT_DIR}/smc_distribution_2d.png'
     )
